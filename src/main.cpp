@@ -1,72 +1,31 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
-#include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace geode::prelude;
 
-class DecoPanel : public CCLayer {
-    CCPoint m_offset;
+struct Theme {
+    char const* name;
+    ccColor3B line, block, glow, bg, ground;
+};
 
-public:
-    CCLabelBMFont* m_title = nullptr;
-
-    static DecoPanel* create() {
-        auto ret = new DecoPanel();
-        if (ret->init()) {
-            ret->autorelease();
-            return ret;
-        }
-        delete ret;
-        return nullptr;
-    }
-
-    bool init() override {
-        if (!CCLayer::init()) return false;
-        this->ignoreAnchorPointForPosition(false);
-        this->setAnchorPoint({ 0.5f, 0.5f });
-        this->setContentSize({ 180.f, 120.f });
-
-        auto bg = CCScale9Sprite::create("GJ_square01.png");
-        bg->setContentSize({ 180.f, 120.f });
-        bg->setPosition({ 90.f, 60.f });
-        this->addChild(bg);
-
-        m_title = CCLabelBMFont::create("Style 1", "goldFont.fnt");
-        m_title->setScale(0.55f);
-        m_title->setPosition({ 90.f, 104.f });
-        this->addChild(m_title);
-
-        this->setTouchMode(kCCTouchesOneByOne);
-        this->setTouchPriority(-500);
-        this->setTouchEnabled(true);
-        return true;
-    }
-
-    bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
-        auto local = this->convertToNodeSpace(touch->getLocation());
-        bool onTitle = local.x >= 0.f && local.x <= 180.f && local.y >= 90.f && local.y <= 120.f;
-        if (!onTitle || !this->isVisible()) return false;
-        m_offset = this->getPosition() - this->getParent()->convertToNodeSpace(touch->getLocation());
-        return true;
-    }
-
-    void ccTouchMoved(CCTouch* touch, CCEvent*) override {
-        auto size = CCDirector::get()->getWinSize();
-        auto pos = this->getParent()->convertToNodeSpace(touch->getLocation()) + m_offset;
-        pos.x = std::clamp(pos.x, 90.f, size.width - 90.f);
-        pos.y = std::clamp(pos.y, 60.f, size.height - 60.f);
-        this->setPosition(pos);
-    }
+static Theme const THEMES[4] = {
+    { "Neon",  { 255, 90, 255 },  { 45, 8, 85 },  { 200, 40, 255 }, { 55, 10, 100 }, { 35, 5, 70 } },
+    { "Aqua",  { 90, 255, 220 },  { 8, 55, 65 },  { 30, 220, 200 }, { 10, 70, 80 },  { 6, 45, 55 } },
+    { "Polar", { 220, 235, 255 }, { 20, 28, 55 }, { 110, 150, 255 }, { 12, 16, 40 }, { 16, 22, 50 } },
+    { "Candy", { 255, 220, 240 }, { 120, 40, 85 }, { 255, 110, 190 }, { 140, 60, 110 }, { 100, 35, 75 } },
 };
 
 class $modify(DecoEditorUI, EditorUI) {
     struct Fields {
-        DecoPanel* panel = nullptr;
-        int style = 1;
+        CCMenu* panel = nullptr;
+        CCLabelBMFont* title = nullptr;
+        int theme = 0;
     };
 
     void addButton(CCMenu* menu, char const* text, SEL_MenuHandler handler, float x, float y) {
@@ -80,112 +39,127 @@ class $modify(DecoEditorUI, EditorUI) {
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) return false;
 
-        auto panel = DecoPanel::create();
-        panel->setID("panel"_spr);
+        auto size = CCDirector::get()->getWinSize();
+
+        auto panel = CCMenu::create();
+        panel->setPosition({ 110.f, size.height - 110.f });
         m_fields->panel = panel;
 
-        auto menu = CCMenu::create();
-        menu->setPosition({ 0.f, 0.f });
-        addButton(menu, "Edge", menu_selector(DecoEditorUI::onEdge), 50.f, 76.f);
-        addButton(menu, "Fill", menu_selector(DecoEditorUI::onFill), 130.f, 76.f);
-        addButton(menu, "Style", menu_selector(DecoEditorUI::onStyle), 50.f, 46.f);
-        addButton(menu, "Space", menu_selector(DecoEditorUI::onSpace), 130.f, 46.f);
-        addButton(menu, "Decorate!", menu_selector(DecoEditorUI::onDecorate), 90.f, 17.f);
-        panel->addChild(menu);
+        auto bg = CCScale9Sprite::create("GJ_square01.png");
+        bg->setContentSize({ 170.f, 90.f });
+        panel->addChild(bg, -1);
 
-        auto size = CCDirector::get()->getWinSize();
-        panel->setPosition({ 140.f, size.height - 100.f });
+        auto title = CCLabelBMFont::create("Neon", "goldFont.fnt");
+        title->setScale(0.6f);
+        title->setPosition({ 0.f, 22.f });
+        panel->addChild(title);
+        m_fields->title = title;
+
+        addButton(panel, "<", menu_selector(DecoEditorUI::onPrev), -60.f, 22.f);
+        addButton(panel, ">", menu_selector(DecoEditorUI::onNext), 60.f, 22.f);
+        addButton(panel, "Decorate", menu_selector(DecoEditorUI::onDecorate), -18.f, -18.f);
+        addButton(panel, "X", menu_selector(DecoEditorUI::onToggle), 62.f, -18.f);
         this->addChild(panel, 100);
+
+        auto toggle = CCMenu::create();
+        toggle->setPosition({ 0.f, 0.f });
+        addButton(toggle, "Menu", menu_selector(DecoEditorUI::onToggle), 90.f, 105.f);
+        this->addChild(toggle, 100);
         return true;
     }
 
-    std::string key(char const* part) {
-        return std::string(part) + std::to_string(m_fields->style);
+    void onToggle(CCObject*) {
+        m_fields->panel->setVisible(!m_fields->panel->isVisible());
     }
 
-    void info(char const* text) {
-        FLAlertLayer::create("Auto Deco", text, "OK")->show();
+    void changeTheme(int step) {
+        m_fields->theme = (m_fields->theme + step + 4) % 4;
+        m_fields->title->setString(THEMES[m_fields->theme].name);
     }
 
-    void save(char const* part) {
-        if (m_selectedObjectIndex <= 0) {
-            info("Pick an object in the Build tab first.");
-            return;
+    void onPrev(CCObject*) { changeTheme(-1); }
+    void onNext(CCObject*) { changeTheme(1); }
+
+    void setChannel(int id, ccColor3B color, bool blending) {
+        auto action = m_editorLayer->m_effectManager->getColorAction(id);
+        if (!action) return;
+        action->m_fromColor = color;
+        action->m_color = color;
+        action->m_blending = blending;
+    }
+
+    void paint(GameObject* obj, int channel) {
+        if (!obj) return;
+        if (obj->m_baseColor) obj->m_baseColor->m_colorID = channel;
+        if (obj->m_detailColor) obj->m_detailColor->m_colorID = channel;
+    }
+
+    GameObject* place(int id, float x, float y, int channel, float rotation, float scale) {
+        auto obj = m_editorLayer->createObject(id, { x, y }, false);
+        if (!obj) return nullptr;
+        obj->setRotation(rotation);
+        if (scale != 1.f) {
+            obj->updateCustomScaleX(scale);
+            obj->updateCustomScaleY(scale);
         }
-        Mod::get()->setSavedValue<int>(key(part), m_selectedObjectIndex);
-        info("Saved to this style.");
-    }
-
-    void onEdge(CCObject*) { save("edge"); }
-    void onFill(CCObject*) { save("fill"); }
-
-    void onStyle(CCObject*) {
-        m_fields->style = m_fields->style % 3 + 1;
-        auto text = "Style " + std::to_string(m_fields->style);
-        m_fields->panel->m_title->setString(text.c_str());
-    }
-
-    std::vector<CCPoint> selectedPositions() {
-        std::vector<CCPoint> result;
-        auto selected = this->getSelectedObjects();
-        if (!selected) return result;
-        for (auto obj : CCArrayExt<GameObject*>(selected)) {
-            result.push_back(obj->getPosition());
-        }
-        return result;
+        paint(obj, channel);
+        return obj;
     }
 
     void onDecorate(CCObject*) {
-        int edge = Mod::get()->getSavedValue<int>(key("edge"), 0);
-        int fill = Mod::get()->getSavedValue<int>(key("fill"), 0);
-        auto blocks = selectedPositions();
+        CCArray* source = this->getSelectedObjects();
+        if (!source || source->count() == 0) source = m_editorLayer->m_objects;
 
-        if (blocks.empty() || (edge <= 0 && fill <= 0)) {
-            info("Set Edge or Fill, then select blocks.");
+        std::vector<GameObject*> blocks;
+        for (auto obj : CCArrayExt<GameObject*>(source)) {
+            if (obj->m_objectType == GameObjectType::Solid) blocks.push_back(obj);
+        }
+        if (blocks.empty()) {
+            FLAlertLayer::create("Auto Deco", "No solid blocks found.", "OK")->show();
             return;
         }
 
-        auto has = [&](float x, float y) {
-            for (auto const& b : blocks) {
-                if (std::abs(b.x - x) < 1.f && std::abs(b.y - y) < 1.f) return true;
-            }
-            return false;
-        };
+        std::set<std::pair<int, int>> cells;
+        for (auto obj : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
+            if (obj->m_objectType != GameObjectType::Solid) continue;
+            cells.insert({
+                static_cast<int>(std::floor(obj->getPositionX() / 30.f)),
+                static_cast<int>(std::floor(obj->getPositionY() / 30.f))
+            });
+        }
 
-        float const dx[4] = { 0.f, 30.f, 0.f, -30.f };
-        float const dy[4] = { 30.f, 0.f, -30.f, 0.f };
+        auto const& theme = THEMES[m_fields->theme];
+        setChannel(900, theme.line, false);
+        setChannel(901, theme.block, false);
+        setChannel(902, theme.glow, true);
+        setChannel(1000, theme.bg, false);
+        setChannel(1001, theme.ground, false);
 
-        for (auto const& pos : blocks) {
-            if (fill > 0) m_editorLayer->createObject(fill, pos, false);
-            if (edge <= 0) continue;
+        int const dx[4] = { 0, 1, 0, -1 };
+        int const dy[4] = { 1, 0, -1, 0 };
+
+        for (auto block : blocks) {
+            paint(block, 901);
+            float px = block->getPositionX();
+            float py = block->getPositionY();
+            int cx = static_cast<int>(std::floor(px / 30.f));
+            int cy = static_cast<int>(std::floor(py / 30.f));
+
             for (int side = 0; side < 4; side++) {
-                float x = pos.x + dx[side];
-                float y = pos.y + dy[side];
-                if (has(x, y)) continue;
-                auto obj = m_editorLayer->createObject(edge, { x, y }, false);
-                if (obj) obj->setRotation(90.f * side);
+                if (cells.count({ cx + dx[side], cy + dy[side] })) continue;
+                // thin line on the edge, soft gradient outside it
+                place(468, px + dx[side] * 14.f, py + dy[side] * 14.f, 900, 90.f * side, 1.f);
+                place(1011, px + dx[side] * 30.f, py + dy[side] * 30.f, 902, 90.f * side, 1.f);
             }
-        }
-    }
 
-    void onSpace(CCObject*) {
-        int star = m_selectedObjectIndex;
-        auto blocks = selectedPositions();
-
-        if (star <= 0 || blocks.empty()) {
-            info("Pick a star in the Build tab, then select blocks.");
-            return;
-        }
-
-        for (auto const& pos : blocks) {
-            if (std::rand() % 100 >= 40) continue;
-            float x = pos.x + static_cast<float>(std::rand() % 31 - 15);
-            float y = pos.y + static_cast<float>(90 + std::rand() % 151);
-            auto obj = m_editorLayer->createObject(star, { x, y }, false);
-            if (!obj) continue;
-            float scale = 0.3f + static_cast<float>(std::rand() % 50) / 100.f;
-            obj->updateCustomScaleX(scale);
-            obj->updateCustomScaleY(scale);
+            // random dots and glow orbs in the air above
+            if (std::rand() % 4 == 0) {
+                float x = px + static_cast<float>(std::rand() % 61 - 30);
+                float y = py + static_cast<float>(60 + std::rand() % 151);
+                int id = std::rand() % 5 == 0 ? 1887 : 1764;
+                float scale = 0.4f + static_cast<float>(std::rand() % 60) / 100.f;
+                place(id, x, y, 902, 0.f, scale);
+            }
         }
     }
 };
