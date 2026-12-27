@@ -3,15 +3,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 using namespace geode::prelude;
 
-// draggable window: hold the title bar to move it
 class DecoPanel : public CCLayer {
     CCPoint m_offset;
 
 public:
+    CCLabelBMFont* m_title = nullptr;
+
     static DecoPanel* create() {
         auto ret = new DecoPanel();
         if (ret->init()) {
@@ -26,17 +28,17 @@ public:
         if (!CCLayer::init()) return false;
         this->ignoreAnchorPointForPosition(false);
         this->setAnchorPoint({ 0.5f, 0.5f });
-        this->setContentSize({ 160.f, 80.f });
+        this->setContentSize({ 180.f, 120.f });
 
         auto bg = CCScale9Sprite::create("GJ_square01.png");
-        bg->setContentSize({ 160.f, 80.f });
-        bg->setPosition({ 80.f, 40.f });
+        bg->setContentSize({ 180.f, 120.f });
+        bg->setPosition({ 90.f, 60.f });
         this->addChild(bg);
 
-        auto title = CCLabelBMFont::create("Auto Deco", "goldFont.fnt");
-        title->setScale(0.55f);
-        title->setPosition({ 80.f, 65.f });
-        this->addChild(title);
+        m_title = CCLabelBMFont::create("Style 1", "goldFont.fnt");
+        m_title->setScale(0.55f);
+        m_title->setPosition({ 90.f, 104.f });
+        this->addChild(m_title);
 
         this->setTouchMode(kCCTouchesOneByOne);
         this->setTouchPriority(-500);
@@ -46,7 +48,7 @@ public:
 
     bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
         auto local = this->convertToNodeSpace(touch->getLocation());
-        bool onTitle = local.x >= 0.f && local.x <= 160.f && local.y >= 50.f && local.y <= 80.f;
+        bool onTitle = local.x >= 0.f && local.x <= 180.f && local.y >= 90.f && local.y <= 120.f;
         if (!onTitle || !this->isVisible()) return false;
         m_offset = this->getPosition() - this->getParent()->convertToNodeSpace(touch->getLocation());
         return true;
@@ -55,115 +57,135 @@ public:
     void ccTouchMoved(CCTouch* touch, CCEvent*) override {
         auto size = CCDirector::get()->getWinSize();
         auto pos = this->getParent()->convertToNodeSpace(touch->getLocation()) + m_offset;
-        pos.x = std::clamp(pos.x, 80.f, size.width - 80.f);
-        pos.y = std::clamp(pos.y, 40.f, size.height - 40.f);
+        pos.x = std::clamp(pos.x, 90.f, size.width - 90.f);
+        pos.y = std::clamp(pos.y, 60.f, size.height - 60.f);
         this->setPosition(pos);
-    }
-
-    void ccTouchEnded(CCTouch*, CCEvent*) override {
-        Mod::get()->setSavedValue<float>("panel-x", this->getPositionX());
-        Mod::get()->setSavedValue<float>("panel-y", this->getPositionY());
     }
 };
 
 class $modify(DecoEditorUI, EditorUI) {
+    struct Fields {
+        DecoPanel* panel = nullptr;
+        int style = 1;
+    };
+
+    void addButton(CCMenu* menu, char const* text, SEL_MenuHandler handler, float x, float y) {
+        auto button = CCMenuItemSpriteExtra::create(ButtonSprite::create(text), this, handler);
+        button->setScale(0.55f);
+        button->m_baseScale = 0.55f;
+        button->setPosition({ x, y });
+        menu->addChild(button);
+    }
+
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) return false;
 
         auto panel = DecoPanel::create();
         panel->setID("panel"_spr);
+        m_fields->panel = panel;
 
         auto menu = CCMenu::create();
-        menu->setPosition({ 80.f, 28.f });
-
-        auto deco = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("Deco"), this,
-            menu_selector(DecoEditorUI::onAutoDeco)
-        );
-        deco->setScale(0.6f);
-        deco->m_baseScale = 0.6f;
-        deco->setPositionX(-36.f);
-        menu->addChild(deco);
-
-        auto space = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("Space"), this,
-            menu_selector(DecoEditorUI::onSpace)
-        );
-        space->setScale(0.6f);
-        space->m_baseScale = 0.6f;
-        space->setPositionX(36.f);
-        menu->addChild(space);
+        menu->setPosition({ 0.f, 0.f });
+        addButton(menu, "Edge", menu_selector(DecoEditorUI::onEdge), 50.f, 76.f);
+        addButton(menu, "Fill", menu_selector(DecoEditorUI::onFill), 130.f, 76.f);
+        addButton(menu, "Style", menu_selector(DecoEditorUI::onStyle), 50.f, 46.f);
+        addButton(menu, "Space", menu_selector(DecoEditorUI::onSpace), 130.f, 46.f);
+        addButton(menu, "Decorate!", menu_selector(DecoEditorUI::onDecorate), 90.f, 17.f);
         panel->addChild(menu);
 
         auto size = CCDirector::get()->getWinSize();
-        panel->setPosition({
-            Mod::get()->getSavedValue<float>("panel-x", 110.f),
-            Mod::get()->getSavedValue<float>("panel-y", size.height - 80.f)
-        });
+        panel->setPosition({ 140.f, size.height - 100.f });
         this->addChild(panel, 100);
         return true;
     }
 
-    void onAutoDeco(CCObject*) {
-        int decoID = m_selectedObjectIndex;
+    std::string key(char const* part) {
+        return std::string(part) + std::to_string(m_fields->style);
+    }
+
+    void info(char const* text) {
+        FLAlertLayer::create("Auto Deco", text, "OK")->show();
+    }
+
+    void save(char const* part) {
+        if (m_selectedObjectIndex <= 0) {
+            info("Pick an object in the Build tab first.");
+            return;
+        }
+        Mod::get()->setSavedValue<int>(key(part), m_selectedObjectIndex);
+        info("Saved to this style.");
+    }
+
+    void onEdge(CCObject*) { save("edge"); }
+    void onFill(CCObject*) { save("fill"); }
+
+    void onStyle(CCObject*) {
+        m_fields->style = m_fields->style % 3 + 1;
+        auto text = "Style " + std::to_string(m_fields->style);
+        m_fields->panel->m_title->setString(text.c_str());
+    }
+
+    std::vector<CCPoint> selectedPositions() {
+        std::vector<CCPoint> result;
         auto selected = this->getSelectedObjects();
-
-        if (decoID <= 0) {
-            FLAlertLayer::create("Auto Deco", "Pick a deco object in the Build tab first.", "OK")->show();
-            return;
-        }
-        if (!selected || selected->count() == 0) {
-            FLAlertLayer::create("Auto Deco", "Select some blocks first.", "OK")->show();
-            return;
-        }
-
-        std::vector<CCPoint> blocks;
+        if (!selected) return result;
         for (auto obj : CCArrayExt<GameObject*>(selected)) {
-            blocks.push_back(obj->getPosition());
+            result.push_back(obj->getPosition());
+        }
+        return result;
+    }
+
+    void onDecorate(CCObject*) {
+        int edge = Mod::get()->getSavedValue<int>(key("edge"), 0);
+        int fill = Mod::get()->getSavedValue<int>(key("fill"), 0);
+        auto blocks = selectedPositions();
+
+        if (blocks.empty() || (edge <= 0 && fill <= 0)) {
+            info("Set Edge or Fill, then select blocks.");
+            return;
         }
 
-        // one grid cell is 30 units
-        for (auto const& pos : blocks) {
-            bool covered = false;
-            for (auto const& other : blocks) {
-                if (std::abs(other.x - pos.x) < 1.f && std::abs(other.y - pos.y - 30.f) < 1.f) {
-                    covered = true;
-                    break;
-                }
+        auto has = [&](float x, float y) {
+            for (auto const& b : blocks) {
+                if (std::abs(b.x - x) < 1.f && std::abs(b.y - y) < 1.f) return true;
             }
-            if (!covered) {
-                m_editorLayer->createObject(decoID, { pos.x, pos.y + 30.f }, false);
+            return false;
+        };
+
+        float const dx[4] = { 0.f, 30.f, 0.f, -30.f };
+        float const dy[4] = { 30.f, 0.f, -30.f, 0.f };
+
+        for (auto const& pos : blocks) {
+            if (fill > 0) m_editorLayer->createObject(fill, pos, false);
+            if (edge <= 0) continue;
+            for (int side = 0; side < 4; side++) {
+                float x = pos.x + dx[side];
+                float y = pos.y + dy[side];
+                if (has(x, y)) continue;
+                auto obj = m_editorLayer->createObject(edge, { x, y }, false);
+                if (obj) obj->setRotation(90.f * side);
             }
         }
     }
 
-    // scatters the chosen object as stars high above the selected blocks
     void onSpace(CCObject*) {
-        int starID = m_selectedObjectIndex;
-        auto selected = this->getSelectedObjects();
+        int star = m_selectedObjectIndex;
+        auto blocks = selectedPositions();
 
-        if (starID <= 0 || !selected || selected->count() == 0) {
-            FLAlertLayer::create("Space", "Pick a star or dot in the Build tab, then select blocks.", "OK")->show();
+        if (star <= 0 || blocks.empty()) {
+            info("Pick a star in the Build tab, then select blocks.");
             return;
-        }
-
-        std::vector<CCPoint> blocks;
-        for (auto obj : CCArrayExt<GameObject*>(selected)) {
-            blocks.push_back(obj->getPosition());
         }
 
         for (auto const& pos : blocks) {
             if (std::rand() % 100 >= 40) continue;
-
             float x = pos.x + static_cast<float>(std::rand() % 31 - 15);
             float y = pos.y + static_cast<float>(90 + std::rand() % 151);
-            auto star = m_editorLayer->createObject(starID, { x, y }, false);
-            if (!star) continue;
-
+            auto obj = m_editorLayer->createObject(star, { x, y }, false);
+            if (!obj) continue;
             float scale = 0.3f + static_cast<float>(std::rand() % 50) / 100.f;
-            star->updateCustomScaleX(scale);
-            star->updateCustomScaleY(scale);
-            star->setRotation(static_cast<float>(std::rand() % 360));
+            obj->updateCustomScaleX(scale);
+            obj->updateCustomScaleY(scale);
         }
     }
 };
